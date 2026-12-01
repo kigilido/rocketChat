@@ -6,9 +6,11 @@
 import SwiftUI
 import SwiftData
 
-/// Confirmation sheet shown after a successful scan. Shows only the masked,
-/// privacy-preserving label and lets the user start an anonymous chat.
-/// Includes the tag activity feed and an ephemeral TTL picker.
+/// Confirmation sheet shown after the user locks in a scan.
+///
+/// Shows the plate in full — and lets it be corrected — because the value here
+/// decides the room key, so a misread character silently splits two people into
+/// separate rooms. Masking still applies everywhere else.
 struct ScanResultSheet: View {
     @Bindable var viewModel: ScanViewModel
     var onStart: () -> Void
@@ -18,11 +20,13 @@ struct ScanResultSheet: View {
 
     @State private var ttl: ConversationTTL = .day
     @State private var scanCount: Int = 1
+    @State private var isEditing: Bool = false
+    @State private var draft: String = ""
+    @State private var correctionCount: Int = 0
+    @FocusState private var isFieldFocused: Bool
 
-    private var maskedLabel: String {
-        guard let value = viewModel.detectedValue else { return "Unknown" }
-        return TagPrivacy.mask(value, kind: viewModel.detectedKind)
-    }
+    private var detectedValue: String { viewModel.detectedValue ?? "" }
+    private var isPlate: Bool { viewModel.detectedKind == .licensePlate }
 
     var body: some View {
         VStack(spacing: 20) {
@@ -36,10 +40,18 @@ struct ScanResultSheet: View {
             }
             .padding(.top, 4)
 
-            VStack(spacing: 5) {
-                Text(maskedLabel)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(Theme.textPrimary)
+            VStack(spacing: 8) {
+                if isPlate {
+                    plateSection
+                } else {
+                    Text(detectedValue.isEmpty ? "Unknown" : detectedValue)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                }
+
                 Text("\(viewModel.detectedKind.title) detected")
                     .font(.subheadline)
                     .foregroundStyle(Theme.textSecondary)
@@ -88,6 +100,81 @@ struct ScanResultSheet: View {
         .frame(maxWidth: .infinity)
         .background(Theme.surface)
         .onAppear { checkExistingScans() }
+        // The room key is derived from the value, so a correction changes which
+        // room this opens — the activity count has to follow it.
+        .onChange(of: viewModel.detectedValue) { _, _ in checkExistingScans() }
+        .sensoryFeedback(.success, trigger: correctionCount)
+    }
+
+    // MARK: - Plate
+
+    @ViewBuilder
+    private var plateSection: some View {
+        if isEditing {
+            VStack(spacing: 10) {
+                TextField("Plate", text: $draft)
+                    .font(.system(size: 26, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(Theme.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+                    .focused($isFieldFocused)
+                    .submitLabel(.done)
+                    .onSubmit { commitCorrection() }
+                    // Plates are letters and digits only, and short — filter as
+                    // typed so the field can't hold something unmatchable.
+                    .onChange(of: draft) { _, newValue in
+                        let cleaned = PlateReading.normalizedPlate(newValue)
+                        if cleaned != newValue { draft = cleaned }
+                    }
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Theme.surfaceElevated)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Theme.accent, lineWidth: 1.5)
+                    )
+
+                HStack(spacing: 14) {
+                    Button("Cancel") { isEditing = false }
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.textSecondary)
+
+                    Button("Save plate") { commitCorrection() }
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(Theme.accent)
+                        .disabled(draft.isEmpty)
+                }
+            }
+        } else {
+            VStack(spacing: 8) {
+                PlateTile(plate: detectedValue) { beginEditing() }
+
+                Text("This plate is what puts you both in the same room — fix it if a character is wrong.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 8)
+            }
+        }
+    }
+
+    private func beginEditing() {
+        draft = detectedValue
+        isEditing = true
+        isFieldFocused = true
+    }
+
+    private func commitCorrection() {
+        guard !draft.isEmpty else { return }
+        viewModel.applyCorrection(draft)
+        correctionCount += 1
+        isEditing = false
+        isFieldFocused = false
     }
 
     private func checkExistingScans() {

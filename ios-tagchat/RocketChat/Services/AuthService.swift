@@ -16,7 +16,8 @@ nonisolated private struct RequestOTPBody: Encodable, Sendable {
 nonisolated private struct RequestOTPResponse: Codable, Sendable {
     let sent: Bool?
     let delivered: Bool?
-    let devCode: String?
+    let maskedPhone: String?
+    let retryAfter: Int?
     let error: String?
 }
 
@@ -31,6 +32,17 @@ nonisolated private struct VerifyOTPResponse: Codable, Sendable {
     let error: String?
 }
 
+nonisolated private struct DevSigninBody: Encodable, Sendable {
+    let slot: String
+}
+
+nonisolated private struct DevSigninResponse: Codable, Sendable {
+    let email: String?
+    let password: String?
+    let slot: String?
+    let error: String?
+}
+
 /// Where the user is in the sign-in journey.
 enum AuthPhase: Equatable {
     case loading
@@ -38,6 +50,9 @@ enum AuthPhase: Equatable {
     case awaitingCode(phone: String)
     case signedIn
 }
+
+/// How long the backend makes the user wait between code requests.
+private let resendCooldownSeconds: Int = 30
 
 @Observable
 @MainActor
@@ -47,10 +62,15 @@ final class AuthService {
     private(set) var handles: ContactHandles = .empty
     private(set) var isBusy: Bool = false
     var errorMessage: String?
-    /// Surfaced only when no SMS provider is configured, so the flow stays testable.
-    private(set) var devCode: String?
+    /// Redacted destination echoed by the backend, e.g. "+1 ••• 4567".
+    private(set) var maskedPhone: String?
+    /// Seconds remaining before another code can be requested.
+    private(set) var resendCountdown: Int = 0
 
     private var authStateTask: Task<Void, Never>?
+    private var countdownTask: Task<Void, Never>?
+
+    var canResend: Bool { resendCountdown == 0 && !isBusy }
 
     var userID: UUID? { profile?.id }
     var isSignedIn: Bool { phase == .signedIn }
@@ -83,7 +103,7 @@ final class AuthService {
 
     // MARK: - Sign in
 
-    /// Ask the backend to send a passcode to `phone`.
+    /// Ask the backend to text a passcode to `phone`.
     func requestCode(phone: String) async {
         let trimmed = phone.trimmingCharacters(in: .whitespaces)
         guard trimmed.filter(\.isNumber).count >= 7 else {
@@ -93,7 +113,6 @@ final class AuthService {
 
         isBusy = true
         errorMessage = nil
-        devCode = nil
         defer { isBusy = false }
 
         do {
@@ -103,13 +122,40 @@ final class AuthService {
             )
             if let error = response.error {
                 errorMessage = error
+                // A cooldown rejection still means a code is in flight, so keep the
+                // user on the code screen with an accurate timer.
+                if let retryAfter = response.retryAfter {
+                    startCountdown(from: retryAfter)
+                    phase = .awaitingCode(phone: trimmed)
+                }
                 return
             }
-            devCode = response.devCode
+            maskedPhone = response.maskedPhone
+            startCountdown(from: resendCooldownSeconds)
             phase = .awaitingCode(phone: trimmed)
         } catch {
             print("requestCode failed: \(error)")
             errorMessage = "Couldn't send your code. Check your connection and try again."
+        }
+    }
+
+    /// Re-send the passcode to the number already being verified.
+    func resendCode() async {
+        guard case let .awaitingCode(phone) = phase, canResend else { return }
+        await requestCode(phone: phone)
+    }
+
+    private func startCountdown(from seconds: Int) {
+        countdownTask?.cancel()
+        resendCountdown = max(0, seconds)
+        guard resendCountdown > 0 else { return }
+
+        countdownTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, self.resendCountdown > 0 else { return }
+                self.resendCountdown -= 1
+            }
         }
     }
 
@@ -144,7 +190,9 @@ final class AuthService {
             }
 
             try await supabase.auth.verifyOTP(tokenHash: tokenHash, type: .magiclink)
-            devCode = nil
+            countdownTask?.cancel()
+            resendCountdown = 0
+            maskedPhone = nil
             await loadProfile()
         } catch {
             print("verifyCode failed: \(error)")
@@ -152,11 +200,58 @@ final class AuthService {
         }
     }
 
+    // MARK: - Demo mode (DEV ONLY)
+
+    /// Skip the SMS flow and sign in as a throwaway demo account.
+    ///
+    /// This mints a *real* Supabase session, so row-level security, realtime and
+    /// storage all behave exactly as they do for a signed-up user. Different
+    /// `slot` values map to different accounts, which is how you test both sides
+    /// of a conversation on two devices.
+    ///
+    /// - Warning: Remove this, the `dev-signin` edge function, and the button
+    ///   that calls it before shipping.
+    func signInAsDemo(slot: String = "1") async {
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+
+        do {
+            let response: DevSigninResponse = try await supabase.functions.invoke(
+                "dev-signin",
+                options: .init(body: DevSigninBody(slot: slot))
+            )
+
+            if let error = response.error {
+                errorMessage = error
+                return
+            }
+
+            guard let email = response.email, let password = response.password else {
+                errorMessage = "Couldn't start demo mode."
+                return
+            }
+
+            // Password grant deliberately avoids the magiclink verify endpoint
+            // that the OTP flow is currently failing on.
+            try await supabase.auth.signIn(email: email, password: password)
+            countdownTask?.cancel()
+            resendCountdown = 0
+            maskedPhone = nil
+            await loadProfile()
+        } catch {
+            print("signInAsDemo failed: \(error)")
+            errorMessage = "Couldn't start demo mode."
+        }
+    }
+
     /// Step back to the phone entry screen.
     func restartSignIn() {
+        countdownTask?.cancel()
+        resendCountdown = 0
         phase = .signedOut
         errorMessage = nil
-        devCode = nil
+        maskedPhone = nil
     }
 
     func signOut() async {

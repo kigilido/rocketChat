@@ -7,41 +7,77 @@ import SwiftUI
 import VisionKit
 
 /// Live camera scanner backed by VisionKit's `DataScannerViewController`.
-/// Recognises QR codes / barcodes and text (plates, signs) in one pass.
+///
+/// Reports what it is currently reading through `liveReading` and only commits
+/// when the user locks it in. Text recognition *streams* — early transcripts are
+/// routinely partial ("7AB" before "7ABC123" resolves) — so committing on first
+/// sight produced truncated plates and, because the room key is derived from the
+/// value, put two people who scanned the same car in different rooms.
 struct DataScannerRepresentable: UIViewControllerRepresentable {
-    /// Called with the decoded value and the inferred kind.
-    let onScan: (String, TagKind) -> Void
+    /// Strongest reading currently in frame, or `nil` while searching.
+    @Binding var liveReading: ScanCandidate?
+    /// Called when the user taps a specific item in the camera view.
+    let onLock: (ScanCandidate) -> Void
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(
             recognizedDataTypes: [.barcode(), .text()],
-            qualityLevel: .balanced,
-            recognizesMultipleItems: false,
-            isHighFrameRateTrackingEnabled: true,
-            isHighlightingEnabled: true
+            // Plate characters are small and far away — worth the extra cost.
+            qualityLevel: .accurate,
+            // Read everything in frame so the plate can be picked out from the
+            // state name, sticker and dealer frame around it.
+            recognizesMultipleItems: true,
+            // We draw our own reading panel; per-frame tracking of every text
+            // blob on a car is wasted work.
+            isHighFrameRateTrackingEnabled: false,
+            isHighlightingEnabled: false
         )
         scanner.delegate = context.coordinator
         return scanner
     }
 
     func updateUIViewController(_ uiViewController: DataScannerViewController, context: Context) {
-        try? uiViewController.startScanning()
+        context.coordinator.onLock = onLock
+        context.coordinator.publish = { candidate in
+            liveReading = candidate
+        }
+
+        guard !uiViewController.isScanning else { return }
+        do {
+            try uiViewController.startScanning()
+        } catch {
+            print("scanner failed to start: \(error.localizedDescription)")
+        }
+    }
+
+    static func dismantleUIViewController(
+        _ uiViewController: DataScannerViewController,
+        coordinator: Coordinator
+    ) {
+        uiViewController.stopScanning()
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onScan: onScan)
+        Coordinator(onLock: onLock)
     }
 
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        private let onScan: (String, TagKind) -> Void
-        private var lastValue: String?
+        var onLock: (ScanCandidate) -> Void
+        var publish: ((ScanCandidate?) -> Void)?
 
-        init(onScan: @escaping (String, TagKind) -> Void) {
-            self.onScan = onScan
+        /// Everything currently in frame, keyed by item so refinements replace
+        /// the earlier partial rather than competing with it.
+        private var candidates: [RecognizedItem.ID: ScanCandidate] = [:]
+        private var lastPublished: ScanCandidate?
+
+        init(onLock: @escaping (ScanCandidate) -> Void) {
+            self.onLock = onLock
         }
 
         func dataScanner(_ dataScanner: DataScannerViewController, didTapOn item: RecognizedItem) {
-            handle(item)
+            // Tapping is an explicit choice — honour it over the scored winner.
+            guard let candidate = Self.candidate(for: item) else { return }
+            onLock(candidate)
         }
 
         func dataScanner(
@@ -49,34 +85,63 @@ struct DataScannerRepresentable: UIViewControllerRepresentable {
             didAdd addedItems: [RecognizedItem],
             allItems: [RecognizedItem]
         ) {
-            guard let first = addedItems.first else { return }
-            handle(first)
+            merge(allItems)
         }
 
-        private func handle(_ item: RecognizedItem) {
+        func dataScanner(
+            _ dataScanner: DataScannerViewController,
+            didUpdate updatedItems: [RecognizedItem],
+            allItems: [RecognizedItem]
+        ) {
+            // The refinement pass the old implementation ignored entirely.
+            merge(allItems)
+        }
+
+        func dataScanner(
+            _ dataScanner: DataScannerViewController,
+            didRemove removedItems: [RecognizedItem],
+            allItems: [RecognizedItem]
+        ) {
+            merge(allItems)
+        }
+
+        func dataScanner(
+            _ dataScanner: DataScannerViewController,
+            becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
+        ) {
+            candidates.removeAll()
+            lastPublished = nil
+            publish?(nil)
+        }
+
+        /// Rebuild the candidate set from what is in frame and publish the winner.
+        private func merge(_ items: [RecognizedItem]) {
+            var rebuilt: [RecognizedItem.ID: ScanCandidate] = [:]
+            for item in items {
+                if let candidate = Self.candidate(for: item) {
+                    rebuilt[item.id] = candidate
+                }
+            }
+            candidates = rebuilt
+
+            let winner = PlateReading.best(of: Array(candidates.values))
+            // Only nudge SwiftUI when the reading actually changed; recognition
+            // fires far more often than the panel needs to redraw.
+            guard winner != lastPublished else { return }
+            lastPublished = winner
+            publish?(winner)
+        }
+
+        private static func candidate(for item: RecognizedItem) -> ScanCandidate? {
             switch item {
             case .barcode(let barcode):
-                guard let value = barcode.payloadStringValue, value != lastValue else { return }
-                lastValue = value
-                onScan(value, .qrCode)
+                guard let payload = barcode.payloadStringValue else { return nil }
+                return PlateReading.codeCandidate(from: payload)
             case .text(let text):
-                let value = text.transcript
-                guard !value.isEmpty, value != lastValue else { return }
-                lastValue = value
-                onScan(value, inferKind(from: value))
+                return PlateReading.candidate(fromText: text.transcript)
             @unknown default:
-                break
+                return nil
             }
-        }
-
-        /// Plates are short, uppercase, alphanumeric; longer strings read as signs.
-        private func inferKind(from value: String) -> TagKind {
-            let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            let compact = cleaned.filter { $0.isLetter || $0.isNumber }
-            if compact.count <= 8 && cleaned.split(separator: " ").count <= 2 {
-                return .licensePlate
-            }
-            return .sign
         }
     }
 }

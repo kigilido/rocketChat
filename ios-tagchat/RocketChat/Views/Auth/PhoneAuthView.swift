@@ -20,9 +20,12 @@ struct PhoneAuthView: View {
         return false
     }
 
+    /// Prefer the backend's redacted echo so the screen never re-prints the
+    /// full number the user just typed.
     private var codeDestination: String {
+        if let masked = auth.maskedPhone { return masked }
         if case let .awaitingCode(phone) = auth.phase { return phone }
-        return ""
+        return "your phone"
     }
 
     var body: some View {
@@ -74,12 +77,12 @@ struct PhoneAuthView: View {
                     .contentTransition(.symbolEffect(.replace))
             }
 
-            Text(awaitingCode ? "Enter your code" : "Welcome to TagChat")
+            Text(awaitingCode ? "Enter your code" : "Welcome to Rocket Chat")
                 .font(.title.bold())
                 .foregroundStyle(Theme.textPrimary)
 
             Text(awaitingCode
-                 ? "We sent a 6-digit code to \(codeDestination)."
+                 ? "We texted a 6-digit code to \(codeDestination)."
                  : "Your number verifies you're real. Nobody ever sees it — you chat under an anonymous handle.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
@@ -104,6 +107,7 @@ struct PhoneAuthView: View {
                     .font(.title3.weight(.medium))
                     .foregroundStyle(Theme.textPrimary)
                     .focused($phoneFocused)
+                    .submitLabel(.send)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
@@ -113,6 +117,10 @@ struct PhoneAuthView: View {
                     .stroke(phoneFocused ? Theme.accent.opacity(0.6) : .clear, lineWidth: 1.5)
             )
 
+            Label("Standard message rates may apply.", systemImage: "message.fill")
+                .font(.caption2)
+                .foregroundStyle(Theme.textTertiary)
+
             errorLabel
 
             PrimaryActionButton(
@@ -121,6 +129,11 @@ struct PhoneAuthView: View {
                 isEnabled: phone.filter(\.isNumber).count >= 7
             ) {
                 Task { await auth.requestCode(phone: phone) }
+            }
+
+            DemoModeRow(isBusy: auth.isBusy) { slot in
+                phoneFocused = false
+                Task { await auth.signInAsDemo(slot: slot) }
             }
         }
     }
@@ -156,12 +169,6 @@ struct PhoneAuthView: View {
                 .onTapGesture { codeFocused = true }
             }
 
-            if let devCode = auth.devCode {
-                DevCodeHint(code: devCode) {
-                    code = devCode
-                }
-            }
-
             errorLabel
 
             PrimaryActionButton(
@@ -170,6 +177,14 @@ struct PhoneAuthView: View {
                 isEnabled: code.count == 6
             ) {
                 Task { await auth.verifyCode(code) }
+            }
+
+            ResendRow(
+                countdown: auth.resendCountdown,
+                canResend: auth.canResend
+            ) {
+                code = ""
+                Task { await auth.resendCode() }
             }
 
             Button("Use a different number") {
@@ -208,6 +223,64 @@ struct PhoneAuthView: View {
     }
 }
 
+// MARK: - Demo mode (DEV ONLY)
+
+/// Temporary escape hatch while SMS sign-in is being fixed.
+///
+/// Two slots are offered because most of Rocket Chat only comes alive with a second
+/// person — run slot A on one device and slot B on another to talk to yourself.
+///
+/// - Warning: Delete this along with `AuthService.signInAsDemo` and the
+///   `dev-signin` edge function before shipping.
+private struct DemoModeRow: View {
+    let isBusy: Bool
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Rectangle()
+                    .fill(Theme.textTertiary.opacity(0.25))
+                    .frame(height: 1)
+                Text("OR")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Theme.textTertiary)
+                Rectangle()
+                    .fill(Theme.textTertiary.opacity(0.25))
+                    .frame(height: 1)
+            }
+
+            HStack(spacing: 10) {
+                slotButton(title: "Skip as demo A", slot: "1")
+                slotButton(title: "Skip as demo B", slot: "2")
+            }
+
+            Text("Temporary sign-in while SMS is being fixed.")
+                .font(.caption2)
+                .foregroundStyle(Theme.textTertiary)
+        }
+        .disabled(isBusy)
+        .opacity(isBusy ? 0.5 : 1)
+    }
+
+    private func slotButton(title: String, slot: String) -> some View {
+        Button {
+            onSelect(slot)
+        } label: {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.cyan)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(Theme.surfaceElevated, in: Capsule())
+                .overlay(
+                    Capsule().stroke(Theme.cyan.opacity(0.35), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // MARK: - Pieces
 
 private struct CodeSlot: View {
@@ -236,28 +309,28 @@ private struct CodeSlot: View {
     }
 }
 
-private struct DevCodeHint: View {
-    let code: String
-    let onTap: () -> Void
+/// "Didn't get it?" affordance that respects the backend's resend cooldown.
+private struct ResendRow: View {
+    let countdown: Int
+    let canResend: Bool
+    let onResend: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
-            VStack(spacing: 3) {
-                Text("SMS delivery isn't configured yet")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                Text(code)
-                    .font(.title3.bold().monospacedDigit())
-                    .foregroundStyle(Theme.cyan)
-                Text("Tap to fill")
-                    .font(.caption2)
+        Group {
+            if canResend {
+                Button(action: onResend) {
+                    Label("Send a new code", systemImage: "arrow.clockwise")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                }
+            } else {
+                Label("You can request a new code in \(countdown)s", systemImage: "clock")
+                    .font(.footnote)
+                    .monospacedDigit()
                     .foregroundStyle(Theme.textTertiary)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Theme.cyan.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.2), value: canResend)
     }
 }
 

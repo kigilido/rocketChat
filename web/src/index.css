@@ -1,0 +1,150 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Design system for the public Rocket Chat site.
+   Mirrors the iOS app's dark "scanner" aesthetic (Theme.swift):
+   near-black canvas, lifted panels, electric lime -> cyan accents.
+   All colors are HSL. The site is dark-only by design.
+*/
+
+@layer base {
+  :root {
+    --background: 230 23% 5%;
+    --foreground: 223 47% 97%;
+
+    --surface: 229 22% 10%;
+    --surface-elevated: 228 21% 14%;
+
+    --card: 229 22% 10%;
+    --card-foreground: 223 47% 97%;
+
+    --popover: 228 21% 14%;
+    --popover-foreground: 223 47% 97%;
+
+    --primary: 79 100% 65%;
+    --primary-foreground: 230 23% 5%;
+
+    --secondary: 228 21% 14%;
+    --secondary-foreground: 223 47% 97%;
+
+    --muted: 229 22% 10%;
+    --muted-foreground: 225 13% 65%;
+
+    --accent: 79 100% 65%;
+    --accent-foreground: 230 23% 5%;
+
+    --lime: 79 100% 65%;
+    --cyan: 190 100% 65%;
+
+    --text-secondary: 225 13% 65%;
+    --text-tertiary: 229 11% 40%;
+
+    --placeholder: 38 100% 58%;
+
+    --destructive: 352 100% 68%;
+    --destructive-foreground: 223 47% 97%;
+
+    --border: 228 21% 18%;
+    --input: 228 21% 18%;
+    --ring: 79 100% 65%;
+
+    --radius: 1.125rem;
+
+    --sidebar-background: 229 22% 10%;
+    --sidebar-foreground: 223 47% 97%;
+    --sidebar-primary: 79 100% 65%;
+    --sidebar-primary-foreground: 230 23% 5%;
+    --sidebar-accent: 228 21% 14%;
+    --sidebar-accent-foreground: 223 47% 97%;
+    --sidebar-border: 228 21% 18%;
+    --sidebar-ring: 79 100% 65%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-synthesis-weight: none;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Anchored sections clear the sticky header when linked directly. */
+  [id] {
+    scroll-margin-top: 6rem;
+  }
+
+  ::selection {
+    background-color: hsl(var(--lime) / 0.25);
+    color: hsl(var(--foreground));
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--lime));
+    outline-offset: 3px;
+  }
+}
+
+@layer utilities {
+  /* Signature lime -> cyan wash used on headings and rules. */
+  .text-gradient-accent {
+    background-image: linear-gradient(115deg, hsl(var(--lime)) 0%, hsl(var(--cyan)) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .bg-gradient-accent {
+    background-image: linear-gradient(115deg, hsl(var(--lime)) 0%, hsl(var(--cyan)) 100%);
+  }
+
+  /* Faint scanner grid for atmosphere behind the hero. */
+  .bg-scanner-grid {
+    background-image:
+      linear-gradient(to right, hsl(var(--lime) / 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, hsl(var(--lime) / 0.055) 1px, transparent 1px);
+    background-size: 58px 58px;
+  }
+
+  .mask-fade-b {
+    -webkit-mask-image: linear-gradient(to bottom, black 0%, black 45%, transparent 100%);
+    mask-image: linear-gradient(to bottom, black 0%, black 45%, transparent 100%);
+  }
+
+  .hairline-accent {
+    background-image: linear-gradient(
+      to right,
+      transparent 0%,
+      hsl(var(--lime) / 0.55) 20%,
+      hsl(var(--cyan) / 0.55) 80%,
+      transparent 100%
+    );
+  }
+
+  .font-mono-ui {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

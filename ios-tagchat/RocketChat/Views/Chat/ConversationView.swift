@@ -13,6 +13,7 @@ struct ConversationView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(AudioService.self) private var audio
     @Environment(AuthService.self) private var auth
+    @Environment(PlateOwnershipService.self) private var plates
 
     @State private var draft: String = ""
     @State private var showQuickReplies: Bool = false
@@ -20,6 +21,15 @@ struct ConversationView: View {
     @State private var now: Date = .now
     @State private var session: RoomSession?
     @State private var isRequestingContact: Bool = false
+    @State private var isClaimingPlate: Bool = false
+
+    /// Plates are the only tags with a real-world owner who can claim them.
+    private var claimableRoomKey: String? {
+        guard conversation.kind == .licensePlate,
+              let key = conversation.roomKey,
+              key.hasPrefix("licensePlate:") else { return nil }
+        return key
+    }
 
     private let quickReplies: [String] = [
         "Hey 👋", "Thanks!", "On my way", "Be right back",
@@ -39,8 +49,16 @@ struct ConversationView: View {
                 if session?.isOffline == true {
                     OfflineBar()
                 }
-                messages
-                composer
+
+                if let session, !session.canParticipate {
+                    // A pending or denied applicant never sees the thread.
+                    AccessGateView(access: session.access, label: conversation.title) {
+                        Task { await session.reapplyForAccess() }
+                    }
+                } else {
+                    messages
+                    composer
+                }
             }
         }
         .navigationTitle(conversation.title)
@@ -48,9 +66,28 @@ struct ConversationView: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                ContactRequestButton(state: session?.contactState ?? .none) {
-                    isRequestingContact = true
+                HStack(spacing: 4) {
+                    if let roomKey = claimableRoomKey {
+                        PlateOwnerButton(
+                            claim: plates.claim(for: roomKey),
+                            isOwner: session?.isOwner ?? false
+                        ) {
+                            isClaimingPlate = true
+                        }
+                    }
+                    // Named threads already know who each other are, so the
+                    // handle-swap negotiation only belongs on anonymous ones.
+                    if session?.canParticipate == true, !conversation.isDirect {
+                        ContactRequestButton(state: session?.contactState ?? .none) {
+                            isRequestingContact = true
+                        }
+                    }
                 }
+            }
+        }
+        .sheet(isPresented: $isClaimingPlate) {
+            if let roomKey = claimableRoomKey {
+                ClaimPlateSheet(roomKey: roomKey, plateLabel: conversation.title)
             }
         }
         .confirmationDialog(
@@ -67,6 +104,7 @@ struct ConversationView: View {
         }
         .task {
             audio.stopPlayback()
+            conversation.markRead()
             guard session == nil, let userID = auth.userID else { return }
             let newSession = RoomSession(
                 conversation: conversation,
@@ -76,9 +114,17 @@ struct ConversationView: View {
             )
             session = newSession
             await newSession.start()
+            // The first sync usually lands new messages — the user is looking at
+            // them right now, so don't leave the thread flagged unread.
+            conversation.markRead()
+
+            if let roomKey = claimableRoomKey {
+                await plates.refresh(roomKey: roomKey)
+            }
         }
         .onDisappear {
             audio.stopPlayback()
+            conversation.markRead()
             session?.stop()
         }
         // Tick the clock every second for the countdown
@@ -109,6 +155,12 @@ struct ConversationView: View {
                         .id(message.id)
                     }
 
+                    if let session, session.isOwner, !session.pendingMembers.isEmpty {
+                        MemberApprovalSection(session: session)
+                            .padding(.top, 4)
+                            .id("member-approvals")
+                    }
+
                     if let session {
                         ContactExchangeSection(session: session)
                             .padding(.top, 4)
@@ -119,6 +171,8 @@ struct ConversationView: View {
                 .padding(.top, 12)
             }
             .onChange(of: conversation.messages.count) { _, _ in
+                // Messages arriving while the thread is on screen are already seen.
+                conversation.markRead()
                 if let last = conversation.sortedMessages.last {
                     withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                 }
@@ -806,5 +860,186 @@ private struct PrivacyBanner: View {
             .padding(.vertical, 10)
             .padding(.horizontal, 14)
             .background(Theme.cyan.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+// MARK: - Plate ownership
+
+/// Nav-bar shield whose look tracks the plate's ownership state.
+private struct PlateOwnerButton: View {
+    let claim: PlateClaim?
+    let isOwner: Bool
+    let onTap: () -> Void
+
+    private var symbol: String {
+        if isOwner || claim?.state == .verified { return "checkmark.shield.fill" }
+        switch claim?.state {
+        case .pending: return "shield.lefthalf.filled.badge.checkmark"
+        case .contested: return "exclamationmark.shield.fill"
+        default: return "shield"
+        }
+    }
+
+    private var tint: Color {
+        if isOwner { return Theme.accent }
+        switch claim?.state {
+        case .verified: return Theme.textSecondary
+        case .pending: return Theme.cyan
+        case .contested: return Theme.danger
+        default: return Theme.textSecondary
+        }
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(tint)
+        }
+        .accessibilityLabel(isOwner ? "You own this plate" : "Plate ownership")
+    }
+}
+
+/// Waiting room shown to anyone who isn't yet a member of a moderated plate room.
+private struct AccessGateView: View {
+    let access: RoomAccess
+    let label: String
+    let onReapply: () -> Void
+
+    @State private var pulse: Bool = false
+
+    private var isDenied: Bool { access == .denied }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Spacer()
+
+            ZStack {
+                Circle()
+                    .stroke((isDenied ? Theme.danger : Theme.cyan).opacity(0.25), lineWidth: 1)
+                    .frame(width: pulse ? 128 : 92, height: pulse ? 128 : 92)
+                    .opacity(pulse ? 0 : 1)
+                Circle()
+                    .fill((isDenied ? Theme.danger : Theme.cyan).opacity(0.14))
+                    .frame(width: 84, height: 84)
+                Image(systemName: isDenied ? "hand.raised.fill" : "hourglass")
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundStyle(isDenied ? Theme.danger : Theme.cyan)
+            }
+
+            VStack(spacing: 8) {
+                Text(isDenied ? "Not approved" : "Waiting for approval")
+                    .font(.title3.bold())
+                    .foregroundStyle(Theme.textPrimary)
+
+                Text(isDenied
+                     ? "The owner of \(label) declined your request to join this conversation."
+                     : "\(label) is owner-verified. The vehicle owner has to let you in before you can read or send messages.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 32)
+
+            if isDenied {
+                Button(action: onReapply) {
+                    Label("Ask again", systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 12)
+                        .background(Theme.accentGradient, in: Capsule())
+                }
+            }
+
+            Spacer()
+
+            Label("You'll be let in automatically once they approve.", systemImage: "lock.shield")
+                .font(.caption)
+                .foregroundStyle(Theme.textTertiary)
+                .opacity(isDenied ? 0 : 1)
+                .padding(.bottom, 24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            guard !isDenied else { return }
+            withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+/// Owner-only queue of people asking to join the plate's conversation.
+private struct MemberApprovalSection: View {
+    let session: RoomSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "person.badge.key.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.accent)
+                Text("\(session.pendingMembers.count) waiting to join")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.textPrimary)
+            }
+
+            Text("You own this plate, so nobody joins without your say-so.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+
+            ForEach(session.pendingMembers) { member in
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Theme.surfaceElevated)
+                            .frame(width: 38, height: 38)
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+
+                    Text(member.username)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 0)
+
+                    Button {
+                        Task { await session.resolveMember(requestID: member.requestId, approve: false) }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(width: 34, height: 34)
+                            .background(Theme.surfaceElevated, in: Circle())
+                    }
+                    .accessibilityLabel("Decline \(member.username)")
+
+                    Button {
+                        Task { await session.resolveMember(requestID: member.requestId, approve: true) }
+                    } label: {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(width: 34, height: 34)
+                            .background(Theme.accentGradient, in: Circle())
+                    }
+                    .accessibilityLabel("Approve \(member.username)")
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Theme.accent.opacity(0.30), lineWidth: 1)
+        )
+        .animation(.spring(duration: 0.35), value: session.pendingMembers)
     }
 }

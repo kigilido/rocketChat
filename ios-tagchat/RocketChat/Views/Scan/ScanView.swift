@@ -16,6 +16,9 @@ struct ScanView: View {
 
     @State private var viewModel = ScanViewModel()
     @State private var mode: ScanMode = .code
+    /// Strongest reading currently in frame. Never committed on its own.
+    @State private var liveReading: ScanCandidate?
+    @State private var lockedValue: String?
 
     var onOpenConversation: (Conversation) -> Void
 
@@ -37,8 +40,11 @@ struct ScanView: View {
                         .padding(.top, 8)
                     Spacer()
                     if mode == .code {
-                        ReticleHint()
-                            .padding(.bottom, 40)
+                        VStack(spacing: 18) {
+                            ReticleHint()
+                            LiveReadingPanel(reading: liveReading, onLock: lock)
+                        }
+                        .padding(.bottom, 34)
                     }
                 }
             }
@@ -50,21 +56,21 @@ struct ScanView: View {
                 ScanResultSheet(viewModel: viewModel) {
                     commit()
                 }
-                .presentationDetents([.height(440)])
+                .presentationDetents([.height(520)])
                 .presentationDragIndicator(.visible)
             }
         }
         .preferredColorScheme(.dark)
         .onAppear { location.refresh() }
+        .sensoryFeedback(.success, trigger: lockedValue)
+        .onChange(of: mode) { _, _ in liveReading = nil }
     }
 
     @ViewBuilder
     private var scanner: some View {
         switch mode {
         case .code:
-            CodeScannerProxy { value, kind in
-                viewModel.handleDetection(value: value, kind: kind)
-            }
+            CodeScannerProxy(liveReading: $liveReading, onLock: lock)
         case .depth:
             ARDepthScannerView()
         }
@@ -77,6 +83,12 @@ struct ScanView: View {
             }
         }
         .pickerStyle(.segmented)
+    }
+
+    /// Commit a reading the user explicitly confirmed.
+    private func lock(_ candidate: ScanCandidate) {
+        lockedValue = candidate.display
+        viewModel.lockIn(candidate)
     }
 
     private func commit() {
@@ -103,11 +115,12 @@ struct ScanView: View {
 /// Wraps the live data scanner with a camera-availability check so the app
 /// still renders cleanly in the cloud simulator.
 private struct CodeScannerProxy: View {
-    let onScan: (String, TagKind) -> Void
+    @Binding var liveReading: ScanCandidate?
+    let onLock: (ScanCandidate) -> Void
 
     var body: some View {
         if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-            DataScannerRepresentable(onScan: onScan)
+            DataScannerRepresentable(liveReading: $liveReading, onLock: onLock)
         } else {
             CameraUnavailablePlaceholder()
         }
@@ -145,7 +158,7 @@ private struct ReticleHint: View {
                 .shadow(color: Theme.accent.opacity(0.6), radius: pulse ? 18 : 6)
                 .scaleEffect(pulse ? 1.02 : 0.98)
                 .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: pulse)
-            Text("Aim at a plate, QR code, or sign")
+            Text("Hold steady — the reading sharpens")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(Theme.textPrimary)
                 .padding(.horizontal, 14)

@@ -13,6 +13,8 @@ struct SettingsView: View {
     @Environment(IdentityStore.self) private var identity
     @Environment(LocationService.self) private var location
     @Environment(AuthService.self) private var auth
+    @Environment(ContactsService.self) private var contacts
+    @Environment(DirectMessageService.self) private var directMessages
     @Environment(\.modelContext) private var modelContext
 
     @Query private var conversations: [Conversation]
@@ -31,6 +33,7 @@ struct SettingsView: View {
 
                 List {
                     accountSection
+                    contactsSection
                     contactHandlesSection
                     privacySection(identity: $identity.ghostMode)
                     dropRadiusSection(radius: $identity.dropRadius)
@@ -51,7 +54,7 @@ struct SettingsView: View {
                 Button("Delete Everything", role: .destructive, action: clearData)
                 Button("Cancel", role: .cancel) {}
             }
-            .confirmationDialog("Sign out of TagChat?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
+            .confirmationDialog("Sign out of Rocket Chat?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) {
                     Task { await auth.signOut() }
                 }
@@ -119,6 +122,79 @@ struct SettingsView: View {
         } footer: {
             Text("Your phone number verifies you're a real person. It is never shown to anyone you chat with.")
         }
+    }
+
+    private var contactsSection: some View {
+        Section {
+            HStack {
+                Label("Contacts Access", systemImage: "person.crop.circle")
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer()
+                Text(contactsStatusText)
+                    .font(.subheadline)
+                    .foregroundStyle(contacts.isAuthorized ? Theme.accent : Theme.textSecondary)
+            }
+            .listRowBackground(Theme.surface)
+
+            if contacts.isAuthorized {
+                HStack {
+                    Text("On Rocket Chat")
+                        .foregroundStyle(Theme.textPrimary)
+                    Spacer()
+                    Text("\(directMessages.matches.count) of \(contacts.entries.count)")
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .listRowBackground(Theme.surface)
+
+                Button {
+                    Task {
+                        await contacts.load()
+                        await directMessages.syncContacts(with: contacts)
+                    }
+                } label: {
+                    Label(
+                        contacts.isLoading || directMessages.isSyncing ? "Syncing…" : "Re-sync Contacts",
+                        systemImage: "arrow.triangle.2.circlepath"
+                    )
+                    .foregroundStyle(Theme.accent)
+                }
+                .disabled(contacts.isLoading || directMessages.isSyncing)
+                .listRowBackground(Theme.surface)
+
+                Button(role: .destructive) {
+                    contacts.disconnect()
+                } label: {
+                    Label("Disconnect Contacts", systemImage: "person.crop.circle.badge.xmark")
+                }
+                .listRowBackground(Theme.surface)
+            } else {
+                Button {
+                    Task {
+                        await contacts.requestAccess()
+                        if contacts.isAuthorized {
+                            await directMessages.syncContacts(with: contacts)
+                        }
+                    }
+                } label: {
+                    Label("Connect Contacts", systemImage: "person.crop.circle.badge.plus")
+                        .foregroundStyle(Theme.accent)
+                }
+                .disabled(contacts.isDenied)
+                .listRowBackground(Theme.surface)
+            }
+        } header: {
+            Text("Contact Chats")
+        } footer: {
+            Text(contacts.isDenied
+                 ? "Contacts are turned off for Rocket Chat. Enable them in the iOS Settings app to find friends automatically."
+                 : "Phone numbers are scrambled on this device before they're checked, so we never see them — and contacts who aren't on Rocket Chat are never uploaded.")
+        }
+    }
+
+    private var contactsStatusText: String {
+        if contacts.isDenied { return "Denied" }
+        if contacts.isAuthorized { return "Connected" }
+        return "Not Set"
     }
 
     private var contactHandlesSection: some View {

@@ -18,10 +18,25 @@ final class ScanViewModel {
     var startedConversation: Conversation?
     var isPresentingResult: Bool = false
 
-    func handleDetection(value: String, kind: TagKind) {
-        detectedValue = value
-        detectedKind = kind
+    /// Lock in a reading the user confirmed, and show the confirmation sheet.
+    ///
+    /// Nothing reaches here from recognition alone — the user taps to lock —
+    /// so a half-resolved transcript can never become a conversation.
+    func lockIn(_ candidate: ScanCandidate) {
+        detectedValue = candidate.display
+        detectedKind = candidate.kind
         isPresentingResult = true
+    }
+
+    /// Replace the plate with a user-typed correction.
+    ///
+    /// Corrections matter more than they look: `roomKey` is a digest of this
+    /// value, so one wrong character sends two people who scanned the same car
+    /// into separate rooms.
+    func applyCorrection(_ raw: String) {
+        let normalised = PlateReading.normalizedPlate(raw)
+        guard !normalised.isEmpty else { return }
+        detectedValue = normalised
     }
 
     func reset() {

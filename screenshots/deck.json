@@ -1,0 +1,53 @@
+{
+  "theme": {
+    "style": "A near-black urban-night world lit by neon glows of electric lime and cyan, evoking street signals, license plates under sodium light, and encrypted signal pulses. Textures stay smooth and glassy with soft blooms and thin contour-line grids suggesting city maps, never literal UI. Mood is confident, secretive, and premium, like walking through a city at 2am where every glow means something is happening nearby.",
+    "headlineFont": "'Plus Jakarta Sans', sans-serif — import via @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&display=swap')",
+    "headlineFontSize": 124,
+    "mockupIds": {
+      "iphone": "deep-blue",
+      "ipad": "space-gray"
+    },
+    "palette": {
+      "primary": "#0A0B10",
+      "secondary": "#4DE1FF",
+      "accent": "#C6FF4D"
+    },
+    "layoutId": "hero-clipped"
+  },
+  "slides": [
+    {
+      "label": "General Chats",
+      "backgroundPrompt": "Abstract digital art on a near-black #0A0B10 base with a soft electric-lime #C6FF4D bloom merging into cyan #4DE1FF light rising from behind center, a faint oversized rocket-like silhouette barely visible in low opacity toward the upper background, smooth glassy gradients throughout, dramatic rim lighting from below casting long soft glows, fine atmospheric grain, the top 30% kept darker and calmer for text clarity, 8K quality, ultra smooth gradients, premium feel, no text, no letters, no UI elements, no device mockups",
+      "backgroundUrl": "https://r2-pub.rork.com/app-store-screenshots/6291acd9-2e09-4c0d-9055-b84dab5477dc.png"
+    },
+    {
+      "label": "Map",
+      "backgroundPrompt": "Abstract digital art of deep charcoal fading to black with thin glowing cyan #4DE1FF contour lines forming an organic grid pattern across the frame, one concentrated lime #C6FF4D bloom pulsing softly off-center, layered translucent glass planes creating depth, soft diffused lighting from the right, fine grain texture, top portion darker and uncluttered for headline space, 8K quality, ultra smooth gradients, premium feel, no text, no letters, no UI elements, no device mockups",
+      "backgroundUrl": "https://r2-pub.rork.com/app-store-screenshots/c1e8afc0-d878-4cf1-a075-44d18e7a14a8.png"
+    },
+    {
+      "label": "Street Drops",
+      "backgroundPrompt": "Abstract digital art with a lighter graphite base washed in lime-green #C6FF4D tones, soft cyan #4DE1FF highlights bleeding from the lower edges, smooth frosted glass shapes floating at gentle angles catching diffused light from above, subtle depth of field blur toward the corners, calm and airy composition, the top 30% slightly muted for text overlay, 8K quality, ultra smooth gradients, premium feel, no text, no letters, no UI elements, no device mockups",
+      "backgroundUrl": "https://r2-pub.rork.com/app-store-screenshots/7294432a-52a6-40d3-b970-3e4d077cdf06.png"
+    },
+    {
+      "label": "Lost and Found",
+      "backgroundPrompt": "Abstract digital art on a near-black #0A0B10 canvas split by two warm glows meeting in the center, amber #FFAE2B light pooling on the left and mint #35F0B0 light pooling on the right, soft volumetric haze where the two colors blend, smooth liquid-glass texture across the surface, gentle top-down lighting, upper 30% darker and calmer for headline legibility, 8K quality, ultra smooth gradients, premium feel, no text, no letters, no UI elements, no device mockups",
+      "backgroundUrl": "https://r2-pub.rork.com/app-store-screenshots/181c0344-ae13-4f21-ac5e-398e57764232.png"
+    },
+    {
+      "label": "Contacts Chats",
+      "backgroundPrompt": "Abstract digital art with a near-black #0A0B10 background carrying a calm vertical wash of cyan #4DE1FF light down the center, a subtle lime #C6FF4D rim light tracing the frame's edges, soft matte glass texture with gentle grain, quiet and intimate lighting falling from directly above, minimal movement and low contrast for a serene mood, the top 30% left dark and empty for text, 8K quality, ultra smooth gradients, premium feel, no text, no letters, no UI elements, no device mockups",
+      "backgroundUrl": "https://r2-pub.rork.com/app-store-screenshots/d1cff7d1-aa97-4454-ba99-593e062d690e.png"
+    }
+  ],
+  "headlines": {
+    "en": {
+      "General Chats": "Talk Nearby<br>Stay Unknown",
+      "Map": "See Whats<br>Around You",
+      "Street Drops": "Drop A Question<br>Get A Reply",
+      "Lost and Found": "Lost Things<br>Find Their Way",
+      "Contacts Chats": "Your People<br>Your Space"
+    }
+  }
+}

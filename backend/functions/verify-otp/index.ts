@@ -3,6 +3,7 @@ import {
   corsHeaders,
   emailForPhone,
   hashCode,
+  hashPhone,
   json,
   normalizePhone,
   timingSafeEqual,
@@ -87,6 +88,21 @@ Deno.serve(async (req) => {
     if (linkResult.error || !tokenHash) {
       console.error("Failed to mint session token", linkResult.error);
       return json({ error: "Could not complete sign in. Try again." }, 500);
+    }
+
+    // Publish the number to the private contacts directory now that it's proven.
+    // Only the hash is stored, and only the server can write it, so a client can
+    // never register a number it doesn't own.
+    const userId = linkResult.data?.user?.id;
+    if (userId) {
+      const { error: directoryError } = await admin.rpc("register_phone_hash", {
+        p_user_id: userId,
+        p_hash: await hashPhone(phone),
+      });
+      // Non-fatal: sign-in still succeeds, the user is just not yet discoverable.
+      if (directoryError) {
+        console.error("Failed to register phone hash", directoryError);
+      }
     }
 
     return json({ tokenHash, isNewUser });

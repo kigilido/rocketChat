@@ -23,6 +23,17 @@ final class Conversation {
     var roomKey: String?
     /// Cached Supabase room id once resolved.
     var remoteRoomID: String?
+    /// Timestamp of the newest message the user has actually seen. Nil means the
+    /// thread has never been opened, so everything in it counts as unread.
+    var lastReadAt: Date?
+    /// Which half of the Chats tab this thread lives in. Defaults to `general`
+    /// so every conversation that predates the split lands on the anonymous side.
+    var scopeRaw: String = ChatScope.general.rawValue
+    /// The other person's account id, for named 1:1 threads only.
+    var peerUserID: String?
+    /// The other person's app username, cached for when the address book has no
+    /// entry for them.
+    var peerUsername: String?
 
     @Relationship(deleteRule: .cascade, inverse: \Message.conversation)
     var messages: [Message]
@@ -35,7 +46,10 @@ final class Conversation {
         ttl: ConversationTTL = .day,
         createdAt: Date = .now,
         roomKey: String? = nil,
-        remoteRoomID: String? = nil
+        remoteRoomID: String? = nil,
+        scope: ChatScope = .general,
+        peerUserID: String? = nil,
+        peerUsername: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -43,15 +57,27 @@ final class Conversation {
         self.myHandle = myHandle
         self.roomKey = roomKey
         self.remoteRoomID = remoteRoomID
+        self.scopeRaw = scope.rawValue
+        self.peerUserID = peerUserID
+        self.peerUsername = peerUsername
         self.ttlSeconds = ttl.rawValue
         self.createdAt = createdAt
         self.lastActivityAt = createdAt
+        self.lastReadAt = nil
         self.messages = []
     }
 
     var kind: TagKind {
         TagKind(rawValue: kindRaw) ?? .text
     }
+
+    var scope: ChatScope {
+        ChatScope(rawValue: scopeRaw) ?? .general
+    }
+
+    /// Named threads drop the anonymity affordances: no masked handle, no timer,
+    /// no contact-reveal negotiation.
+    var isDirect: Bool { scope == .contact }
 
     var ttl: ConversationTTL {
         get { ConversationTTL(rawValue: ttlSeconds) ?? .forever }
@@ -81,6 +107,28 @@ final class Conversation {
         messages.sorted { $0.timestamp < $1.timestamp }
     }
 
+    /// Incoming messages newer than the last time the user opened this thread.
+    ///
+    /// Only messages from other people count — your own sends never mark your
+    /// own thread unread.
+    var unreadCount: Int {
+        let cutoff = lastReadAt ?? .distantPast
+        return messages.reduce(into: 0) { total, message in
+            if !message.isMine && message.timestamp > cutoff { total += 1 }
+        }
+    }
+
+    var hasUnread: Bool { unreadCount > 0 }
+
+    /// Mark everything currently in the thread as seen.
+    func markRead() {
+        let newest = messages.map(\.timestamp).max()
+        // Never move the marker backwards, and cover the empty-thread case so an
+        // opened-but-silent conversation doesn't re-alert on the next sync.
+        let candidate = max(newest ?? .distantPast, lastReadAt ?? .distantPast)
+        lastReadAt = candidate == .distantPast ? .now : candidate
+    }
+
     var lastMessagePreview: String {
         if let last = sortedMessages.last {
             if last.isVoiceMessage {
@@ -88,6 +136,17 @@ final class Conversation {
             }
             return last.text
         }
-        return "Say hello anonymously"
+        return isDirect ? "Say hello" : "Say hello anonymously"
+    }
+
+    /// Up to two letters for the avatar placeholder on named threads.
+    var initials: String {
+        let letters = title
+            .split(separator: " ")
+            .compactMap { $0.first.map(String.init) }
+            .prefix(2)
+            .joined()
+            .uppercased()
+        return letters.isEmpty ? "?" : letters
     }
 }

@@ -153,7 +153,7 @@ final class DropService {
         do {
             let rooms: [Room] = try await supabase
                 .from("rooms")
-                .select("id, room_key, kind, label, drop_id, created_at, expires_at")
+                .select(Room.columns)
                 .eq("drop_id", value: drop.id)
                 .order("created_at", ascending: false)
                 .limit(1)

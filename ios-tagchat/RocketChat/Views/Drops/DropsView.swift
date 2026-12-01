@@ -2,7 +2,8 @@
 //  DropsView.swift
 //  RocketChat
 //
-//  The Drops tab: a dark map of nearby street drops plus a create button.
+//  The Drops tab. Two sides behind one switch: ephemeral street drops on the
+//  left, the Lost & Found board on the right.
 //
 
 import SwiftUI
@@ -12,17 +13,35 @@ import MapKit
 struct DropsView: View {
     @Environment(LocationService.self) private var location
     @Environment(DropService.self) private var drops
+    @Environment(LostFoundService.self) private var lostFound
+    @Environment(DeepLinkRouter.self) private var deepLinks
     @Environment(AuthService.self) private var auth
     @Environment(IdentityStore.self) private var identity
     @Environment(\.modelContext) private var modelContext
 
     @Binding var route: Conversation?
 
+    /// Which side the user was last on, remembered across launches.
+    @AppStorage("drops.scope") private var scopeRaw: String = DropsScope.street.rawValue
+
     @State private var cameraPosition: MapCameraPosition = .automatic
     @State private var selectedDrop: Drop?
-    @State private var isCreating: Bool = false
+    @State private var isCreatingDrop: Bool = false
+    @State private var isCreatingItem: Bool = false
+    @State private var isPresentingMyItems: Bool = false
     @State private var categoryFilter: DropCategory?
     @State private var isOpeningThread: Bool = false
+
+    private var scope: DropsScope {
+        DropsScope(rawValue: scopeRaw) ?? .street
+    }
+
+    private var scopeBinding: Binding<DropsScope> {
+        Binding(
+            get: { scope },
+            set: { scopeRaw = $0.rawValue }
+        )
+    }
 
     private var origin: CLLocationCoordinate2D? {
         location.lastLocation?.coordinate
@@ -34,35 +53,76 @@ struct DropsView: View {
         return nearby.filter { $0.dropCategory == categoryFilter }
     }
 
+    private var lostFoundCount: Int {
+        lostFound.openCount(from: origin, radius: identity.dropRadius)
+    }
+
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
-                map
-                    .ignoresSafeArea(edges: .bottom)
+            ZStack {
+                Theme.background.ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    categoryChips
-                    Spacer()
-                    bottomBar
+                    DropsScopeToggle(
+                        scope: scopeBinding,
+                        streetCount: visible.count,
+                        lostFoundCount: lostFoundCount
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+
+                    switch scope {
+                    case .street:
+                        streetSide
+                            .transition(.opacity)
+                    case .lostFound:
+                        LostFoundBoardView(route: $route) {
+                            isCreatingItem = true
+                        }
+                        .transition(.opacity)
+                    }
                 }
             }
             .navigationTitle("Drops")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
+                if scope == .lostFound {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            isPresentingMyItems = true
+                        } label: {
+                            Image(systemName: "tray.full")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                        .accessibilityLabel("My items")
+                    }
+                }
+
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        isCreating = true
+                        if scope == .street {
+                            isCreatingDrop = true
+                        } else {
+                            isCreatingItem = true
+                        }
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(Theme.accent)
                     }
-                    .accessibilityLabel("Create a drop")
+                    .accessibilityLabel(scope == .street ? "Create a drop" : "Post an item")
                 }
             }
-            .sheet(isPresented: $isCreating) {
+            .sheet(isPresented: $isCreatingDrop) {
                 CreateDropSheet()
+            }
+            .sheet(isPresented: $isCreatingItem) {
+                CreateLostFoundSheet()
+            }
+            .sheet(isPresented: $isPresentingMyItems) {
+                MyLostFoundItemsView(route: $route)
             }
             .sheet(item: $selectedDrop) { drop in
                 DropDetailSheet(
@@ -76,9 +136,43 @@ struct DropsView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .animation(.easeInOut(duration: 0.22), value: scope)
         .task {
             location.refresh()
             await drops.load()
+            await lostFound.load()
+            await lostFound.startRealtime()
+        }
+        // An item link has to land on the Lost & Found side for the board to be
+        // mounted and able to consume it.
+        .task(id: deepLinks.pending) { revealLostFoundIfLinked() }
+    }
+
+    /// Flip to the Lost & Found side when a shared item link is waiting.
+    private func revealLostFoundIfLinked() {
+        guard
+            let pending = deepLinks.pending,
+            case .lostFoundItem = pending,
+            scope != .lostFound
+        else { return }
+
+        withAnimation(.easeInOut(duration: 0.22)) {
+            scopeRaw = DropsScope.lostFound.rawValue
+        }
+    }
+
+    // MARK: - Street side
+
+    private var streetSide: some View {
+        ZStack(alignment: .bottom) {
+            map
+                .ignoresSafeArea(edges: .bottom)
+
+            VStack(spacing: 0) {
+                categoryChips
+                Spacer()
+                bottomBar
+            }
         }
         .refreshable { await drops.load() }
     }

@@ -15,7 +15,8 @@ enum ConversationStore {
         kind: TagKind,
         myHandle: String,
         ttl: ConversationTTL,
-        context: ModelContext
+        context: ModelContext,
+        scope: ChatScope = .general
     ) -> Conversation {
         let descriptor = FetchDescriptor<Conversation>(
             predicate: #Predicate { $0.roomKey == roomKey }
@@ -23,6 +24,9 @@ enum ConversationStore {
 
         if let existing = try? context.fetch(descriptor).first {
             existing.title = title
+            // A thread can only ever belong to one side, but an older cache row
+            // predates the split — repair it in place rather than duplicating.
+            existing.scopeRaw = scope.rawValue
             return existing
         }
 
@@ -31,9 +35,21 @@ enum ConversationStore {
             kind: kind,
             myHandle: myHandle,
             ttl: ttl,
-            roomKey: roomKey
+            roomKey: roomKey,
+            scope: scope
         )
         context.insert(conversation)
         return conversation
+    }
+
+    /// Remove the local mirror of a room, e.g. once a request is ignored.
+    static func delete(roomKey: String, context: ModelContext) {
+        let descriptor = FetchDescriptor<Conversation>(
+            predicate: #Predicate { $0.roomKey == roomKey }
+        )
+        guard let existing = try? context.fetch(descriptor) else { return }
+        for conversation in existing {
+            context.delete(conversation)
+        }
     }
 }

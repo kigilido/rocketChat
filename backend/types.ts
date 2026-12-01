@@ -18,6 +18,24 @@ export type Database = {
   }
   public: {
     Tables: {
+      blocked_users: {
+        Row: {
+          blocked_id: string
+          blocker_id: string
+          created_at: string
+        }
+        Insert: {
+          blocked_id: string
+          blocker_id: string
+          created_at?: string
+        }
+        Update: {
+          blocked_id?: string
+          blocker_id?: string
+          created_at?: string
+        }
+        Relationships: []
+      }
       contact_handles: {
         Row: {
           instagram: string | null
@@ -100,6 +118,44 @@ export type Database = {
             foreignKeyName: "contact_requests_room_id_fkey"
             columns: ["room_id"]
             isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      direct_threads: {
+        Row: {
+          created_at: string
+          initiator_id: string
+          resolved_at: string | null
+          room_id: string
+          status: string
+          user_high: string
+          user_low: string
+        }
+        Insert: {
+          created_at?: string
+          initiator_id: string
+          resolved_at?: string | null
+          room_id: string
+          status?: string
+          user_high: string
+          user_low: string
+        }
+        Update: {
+          created_at?: string
+          initiator_id?: string
+          resolved_at?: string | null
+          room_id?: string
+          status?: string
+          user_high?: string
+          user_low?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "direct_threads_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: true
             referencedRelation: "rooms"
             referencedColumns: ["id"]
           },
@@ -198,6 +254,105 @@ export type Database = {
           },
         ]
       }
+      lost_found_items: {
+        Row: {
+          author_id: string
+          body: string | null
+          closed_at: string | null
+          created_at: string
+          id: string
+          kind: string
+          last_activity_at: string
+          lat: number
+          lng: number
+          photo_path: string | null
+          reply_count: number
+          return_counterpart_id: string | null
+          return_proposed_at: string | null
+          return_proposed_by: string | null
+          reunited_at: string | null
+          status: string
+          title: string
+        }
+        Insert: {
+          author_id: string
+          body?: string | null
+          closed_at?: string | null
+          created_at?: string
+          id?: string
+          kind: string
+          last_activity_at?: string
+          lat: number
+          lng: number
+          photo_path?: string | null
+          reply_count?: number
+          return_counterpart_id?: string | null
+          return_proposed_at?: string | null
+          return_proposed_by?: string | null
+          reunited_at?: string | null
+          status?: string
+          title: string
+        }
+        Update: {
+          author_id?: string
+          body?: string | null
+          closed_at?: string | null
+          created_at?: string
+          id?: string
+          kind?: string
+          last_activity_at?: string
+          lat?: number
+          lng?: number
+          photo_path?: string | null
+          reply_count?: number
+          return_counterpart_id?: string | null
+          return_proposed_at?: string | null
+          return_proposed_by?: string | null
+          reunited_at?: string | null
+          status?: string
+          title?: string
+        }
+        Relationships: []
+      }
+      lost_found_replies: {
+        Row: {
+          created_at: string
+          id: string
+          item_id: string
+          room_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          item_id: string
+          room_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          item_id?: string
+          room_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lost_found_replies_item_id_fkey"
+            columns: ["item_id"]
+            isOneToOne: false
+            referencedRelation: "lost_found_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lost_found_replies_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       messages: {
         Row: {
           audio_path: string | null
@@ -273,6 +428,71 @@ export type Database = {
         }
         Relationships: []
       }
+      phone_directory: {
+        Row: {
+          phone_hash: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          phone_hash: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          phone_hash?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      plate_claims: {
+        Row: {
+          claimant_id: string
+          created_at: string | null
+          evidence_path: string | null
+          id: string
+          lat: number | null
+          lng: number | null
+          room_key: string
+          status: string
+          verified_at: string | null
+          verify_after: string
+        }
+        Insert: {
+          claimant_id: string
+          created_at?: string | null
+          evidence_path?: string | null
+          id?: string
+          lat?: number | null
+          lng?: number | null
+          room_key: string
+          status?: string
+          verified_at?: string | null
+          verify_after?: string
+        }
+        Update: {
+          claimant_id?: string
+          created_at?: string | null
+          evidence_path?: string | null
+          id?: string
+          lat?: number | null
+          lng?: number | null
+          room_key?: string
+          status?: string
+          verified_at?: string | null
+          verify_after?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "plate_claims_claimant_id_fkey"
+            columns: ["claimant_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profiles: {
         Row: {
           created_at: string | null
@@ -296,6 +516,58 @@ export type Database = {
           username?: string
         }
         Relationships: []
+      }
+      room_join_requests: {
+        Row: {
+          created_at: string | null
+          id: string
+          resolved_at: string | null
+          resolved_by: string | null
+          room_id: string
+          status: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string
+          resolved_at?: string | null
+          resolved_by?: string | null
+          room_id: string
+          status?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string | null
+          id?: string
+          resolved_at?: string | null
+          resolved_by?: string | null
+          room_id?: string
+          status?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_join_requests_resolved_by_fkey"
+            columns: ["resolved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_join_requests_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_join_requests_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       room_members: {
         Row: {
@@ -340,8 +612,10 @@ export type Database = {
           drop_id: string | null
           expires_at: string | null
           id: string
+          is_moderated: boolean
           kind: string
           label: string
+          owner_id: string | null
           room_key: string
         }
         Insert: {
@@ -350,8 +624,10 @@ export type Database = {
           drop_id?: string | null
           expires_at?: string | null
           id?: string
+          is_moderated?: boolean
           kind?: string
           label?: string
+          owner_id?: string | null
           room_key: string
         }
         Update: {
@@ -360,14 +636,23 @@ export type Database = {
           drop_id?: string | null
           expires_at?: string | null
           id?: string
+          is_moderated?: boolean
           kind?: string
           label?: string
+          owner_id?: string | null
           room_key?: string
         }
         Relationships: [
           {
             foreignKeyName: "rooms_created_by_fkey"
             columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rooms_owner_id_fkey"
+            columns: ["owner_id"]
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
@@ -379,6 +664,93 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      apply_plate_ownership: {
+        Args: { p_owner: string; p_room_key: string }
+        Returns: undefined
+      }
+      claim_plate: {
+        Args: {
+          p_evidence_path?: string
+          p_lat?: number
+          p_lng?: number
+          p_room_key: string
+        }
+        Returns: {
+          claimant_id: string
+          created_at: string | null
+          evidence_path: string | null
+          id: string
+          lat: number | null
+          lng: number | null
+          room_key: string
+          status: string
+          verified_at: string | null
+          verify_after: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "plate_claims"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      close_lost_found_item: {
+        Args: { p_item_id: string }
+        Returns: {
+          author_id: string
+          body: string | null
+          closed_at: string | null
+          created_at: string
+          id: string
+          kind: string
+          last_activity_at: string
+          lat: number
+          lng: number
+          photo_path: string | null
+          reply_count: number
+          return_counterpart_id: string | null
+          return_proposed_at: string | null
+          return_proposed_by: string | null
+          reunited_at: string | null
+          status: string
+          title: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "lost_found_items"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      confirm_lost_found_return: {
+        Args: { p_item_id: string }
+        Returns: {
+          author_id: string
+          body: string | null
+          closed_at: string | null
+          created_at: string
+          id: string
+          kind: string
+          last_activity_at: string
+          lat: number
+          lng: number
+          photo_path: string | null
+          reply_count: number
+          return_counterpart_id: string | null
+          return_proposed_at: string | null
+          return_proposed_by: string | null
+          reunited_at: string | null
+          status: string
+          title: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "lost_found_items"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      finalize_plate_claims: { Args: never; Returns: undefined }
       generate_username: { Args: never; Returns: string }
       get_room_contacts: {
         Args: { p_room_id: string }
@@ -392,7 +764,162 @@ export type Database = {
         }[]
       }
       is_room_member: { Args: { p_room_id: string }; Returns: boolean }
+      is_room_owner: { Args: { p_room_id: string }; Returns: boolean }
+      lookup_phones: {
+        Args: { p_hashes: string[] }
+        Returns: {
+          phone_hash: string
+          user_id: string
+          username: string
+        }[]
+      }
+      open_direct_room: {
+        Args: { p_peer_id: string }
+        Returns: {
+          initiator_id: string
+          room_id: string
+          room_key: string
+          status: string
+        }[]
+      }
       open_drop_thread: { Args: { p_drop_id: string }; Returns: string }
+      open_lost_found_thread: { Args: { p_item_id: string }; Returns: string }
+      pending_room_requests: {
+        Args: { p_room_id: string }
+        Returns: {
+          created_at: string
+          request_id: string
+          user_id: string
+          username: string
+        }[]
+      }
+      propose_lost_found_return: {
+        Args: { p_counterpart_id?: string; p_item_id: string }
+        Returns: {
+          author_id: string
+          body: string | null
+          closed_at: string | null
+          created_at: string
+          id: string
+          kind: string
+          last_activity_at: string
+          lat: number
+          lng: number
+          photo_path: string | null
+          reply_count: number
+          return_counterpart_id: string | null
+          return_proposed_at: string | null
+          return_proposed_by: string | null
+          reunited_at: string | null
+          status: string
+          title: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "lost_found_items"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      reapply_room_access: { Args: { p_room_id: string }; Returns: string }
+      register_phone_hash: {
+        Args: { p_hash: string; p_user_id: string }
+        Returns: undefined
+      }
+      reopen_lost_found_item: {
+        Args: { p_item_id: string }
+        Returns: {
+          author_id: string
+          body: string | null
+          closed_at: string | null
+          created_at: string
+          id: string
+          kind: string
+          last_activity_at: string
+          lat: number
+          lng: number
+          photo_path: string | null
+          reply_count: number
+          return_counterpart_id: string | null
+          return_proposed_at: string | null
+          return_proposed_by: string | null
+          reunited_at: string | null
+          status: string
+          title: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "lost_found_items"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      request_room_access: { Args: { p_room_id: string }; Returns: string }
+      resolve_direct_request: {
+        Args: { p_action: string; p_room_id: string }
+        Returns: string
+      }
+      resolve_room_access: {
+        Args: { p_approve: boolean; p_request_id: string }
+        Returns: string
+      }
+      room_is_moderated: { Args: { p_room_id: string }; Returns: boolean }
+      touch_lost_found_item: {
+        Args: { p_item_id: string }
+        Returns: {
+          author_id: string
+          body: string | null
+          closed_at: string | null
+          created_at: string
+          id: string
+          kind: string
+          last_activity_at: string
+          lat: number
+          lng: number
+          photo_path: string | null
+          reply_count: number
+          return_counterpart_id: string | null
+          return_proposed_at: string | null
+          return_proposed_by: string | null
+          reunited_at: string | null
+          status: string
+          title: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "lost_found_items"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      withdraw_lost_found_return: {
+        Args: { p_item_id: string }
+        Returns: {
+          author_id: string
+          body: string | null
+          closed_at: string | null
+          created_at: string
+          id: string
+          kind: string
+          last_activity_at: string
+          lat: number
+          lng: number
+          photo_path: string | null
+          reply_count: number
+          return_counterpart_id: string | null
+          return_proposed_at: string | null
+          return_proposed_by: string | null
+          reunited_at: string | null
+          status: string
+          title: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "lost_found_items"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
     }
     Enums: {
       [_ in never]: never

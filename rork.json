@@ -2,17 +2,23 @@
   "$schema": "https://rork.com/schema/rork.json",
   "apps": [
     {
-      "name": "TagChat",
+      "name": "Rocket Chat",
       "path": "ios-tagchat",
       "framework": "swift",
       "settings": {
-        "displayName": "rocketChat"
+        "displayName": "Rocket Chat",
+        "iosBundleId": "app.rork.rocketchat"
       }
     },
     {
       "name": "Backend",
       "path": "backend",
       "framework": "supabase"
+    },
+    {
+      "name": "Rocket Chat Site",
+      "path": "web",
+      "framework": "web"
     }
   ]
 }

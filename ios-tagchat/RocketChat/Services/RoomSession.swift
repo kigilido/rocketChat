@@ -31,6 +31,18 @@ final class RoomSession {
     private(set) var isOffline: Bool = false
     var errorMessage: String?
 
+    /// Whether this plate room is gated behind owner approval.
+    private(set) var isModerated: Bool = false
+    /// True when the local user is the verified owner of the plate.
+    private(set) var isOwner: Bool = false
+    /// Where the local user stands with this room.
+    private(set) var access: RoomAccess = .active
+    /// People waiting for the owner to let them in. Owner-only.
+    private(set) var pendingMembers: [PendingMember] = []
+
+    /// The thread is only readable and writable once access is granted.
+    var canParticipate: Bool { access == .active }
+
     private let conversation: Conversation
     private let context: ModelContext
     private let myUserID: UUID
@@ -57,11 +69,23 @@ final class RoomSession {
             let room = try await resolveRoom()
             roomID = room.id
             conversation.remoteRoomID = room.id.uuidString
+            isModerated = room.moderated
+            isOwner = room.ownerId == myUserID
 
-            try await joinRoom(room.id)
+            access = try await requestAccess(room.id)
+
+            // A pending or denied applicant must not see the thread contents, so
+            // stop before any message read.
+            guard access == .active else {
+                await subscribe(to: room.id)
+                isOffline = false
+                return
+            }
+
             await loadUsernames(roomID: room.id)
             await refreshMessages()
             await refreshContactState()
+            if isOwner { await loadPendingMembers() }
             await subscribe(to: room.id)
             isOffline = false
         } catch {
@@ -86,7 +110,7 @@ final class RoomSession {
 
         let existing: [Room] = try await supabase
             .from("rooms")
-            .select("id, room_key, kind, label, drop_id, created_at, expires_at")
+            .select(Room.columns)
             .eq("room_key", value: key)
             .limit(1)
             .execute()
@@ -109,7 +133,7 @@ final class RoomSession {
                     createdBy: myUserID,
                     expiresAt: expiresAt
                 ))
-                .select("id, room_key, kind, label, drop_id, created_at, expires_at")
+                .select(Room.columns)
                 .single()
                 .execute()
                 .value
@@ -117,7 +141,7 @@ final class RoomSession {
             // Someone else created the room in the meantime — re-read it.
             let raced: [Room] = try await supabase
                 .from("rooms")
-                .select("id, room_key, kind, label, drop_id, created_at, expires_at")
+                .select(Room.columns)
                 .eq("room_key", value: key)
                 .limit(1)
                 .execute()
@@ -127,11 +151,93 @@ final class RoomSession {
         }
     }
 
-    private func joinRoom(_ id: UUID) async throws {
-        try await supabase
-            .from("room_members")
-            .upsert(RoomMemberInsert(roomId: id, userId: myUserID))
+    /// Join an open room, or queue a request for an owner-moderated one.
+    private func requestAccess(_ id: UUID) async throws -> RoomAccess {
+        nonisolated struct Params: Encodable, Sendable {
+            let p_room_id: String
+        }
+        let raw: String = try await supabase
+            .rpc("request_room_access", params: Params(p_room_id: id.uuidString))
             .execute()
+            .value
+        return RoomAccess(rawValue: raw) ?? .pending
+    }
+
+    /// Ask again after the owner turned this user away.
+    func reapplyForAccess() async {
+        guard let roomID else { return }
+        nonisolated struct Params: Encodable, Sendable {
+            let p_room_id: String
+        }
+        do {
+            let raw: String = try await supabase
+                .rpc("reapply_room_access", params: Params(p_room_id: roomID.uuidString))
+                .execute()
+                .value
+            access = RoomAccess(rawValue: raw) ?? .pending
+        } catch {
+            print("reapplyForAccess failed: \(error)")
+            errorMessage = "Couldn't send your request."
+        }
+    }
+
+    // MARK: - Owner moderation
+
+    /// Refresh the queue of people asking to join. No-op for non-owners.
+    func loadPendingMembers() async {
+        guard let roomID, isOwner else { return }
+        nonisolated struct Params: Encodable, Sendable {
+            let p_room_id: String
+        }
+        do {
+            pendingMembers = try await supabase
+                .rpc("pending_room_requests", params: Params(p_room_id: roomID.uuidString))
+                .execute()
+                .value
+        } catch {
+            print("loadPendingMembers failed: \(error)")
+        }
+    }
+
+    /// Owner decision on a join request.
+    func resolveMember(requestID: UUID, approve: Bool) async {
+        nonisolated struct Params: Encodable, Sendable {
+            let p_request_id: String
+            let p_approve: Bool
+        }
+        do {
+            _ = try await supabase
+                .rpc("resolve_room_access", params: Params(
+                    p_request_id: requestID.uuidString,
+                    p_approve: approve
+                ))
+                .execute()
+
+            pendingMembers.removeAll { $0.requestId == requestID }
+            if approve, let roomID {
+                await loadUsernames(roomID: roomID)
+            }
+        } catch {
+            print("resolveMember failed: \(error)")
+            errorMessage = "Couldn't update that request."
+        }
+    }
+
+    /// Re-read access after the owner may have acted on this user's request.
+    func refreshAccess() async {
+        guard let roomID else { return }
+        do {
+            let updated = try await requestAccess(roomID)
+            guard updated != access else { return }
+            access = updated
+            if updated == .active {
+                await loadUsernames(roomID: roomID)
+                await refreshMessages()
+                await refreshContactState()
+            }
+        } catch {
+            print("refreshAccess failed: \(error)")
+        }
     }
 
     // MARK: - Realtime
@@ -158,6 +264,12 @@ final class RoomSession {
             table: "contact_requests",
             filter: "room_id=eq.\(id.uuidString)"
         )
+        let joinRequestChanges = channel.postgresChange(
+            AnyAction.self,
+            schema: "public",
+            table: "room_join_requests",
+            filter: "room_id=eq.\(id.uuidString)"
+        )
 
         await channel.subscribe()
 
@@ -176,6 +288,18 @@ final class RoomSession {
         listenerTasks.append(Task { [weak self] in
             for await _ in requestChanges {
                 await self?.refreshContactState()
+            }
+        })
+        // Owners see the queue update live; applicants find out the moment they
+        // are let in.
+        listenerTasks.append(Task { [weak self] in
+            for await _ in joinRequestChanges {
+                guard let self else { return }
+                if self.isOwner {
+                    await self.loadPendingMembers()
+                } else {
+                    await self.refreshAccess()
+                }
             }
         })
     }
@@ -212,7 +336,7 @@ final class RoomSession {
 
     /// Pull the server's messages and mirror any new ones into SwiftData.
     func refreshMessages() async {
-        guard let roomID else { return }
+        guard let roomID, canParticipate else { return }
 
         do {
             let remote: [RemoteMessage] = try await supabase
@@ -285,7 +409,7 @@ final class RoomSession {
 
     func send(text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, canParticipate else { return }
 
         let id = UUID()
         let local = Message(
@@ -321,6 +445,7 @@ final class RoomSession {
     }
 
     func sendVoiceNote(url: URL, duration: TimeInterval) async {
+        guard canParticipate else { return }
         let id = UUID()
         let local = Message(
             id: id,

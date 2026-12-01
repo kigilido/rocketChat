@@ -12,6 +12,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
 
     var lastLocation: CLLocation?
+    var lastHeading: CLLocationDirection?
     var authorizationStatus: CLAuthorizationStatus = .notDetermined
 
     override init() {
@@ -19,6 +20,9 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
         authorizationStatus = manager.authorizationStatus
+        if isAuthorized && CLLocationManager.headingAvailable() {
+            manager.startUpdatingHeading()
+        }
     }
 
     var isAuthorized: Bool {
@@ -52,10 +56,21 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         authorizationStatus = manager.authorizationStatus
         if isAuthorized {
             manager.requestLocation()
+            if CLLocationManager.headingAvailable() {
+                manager.startUpdatingHeading()
+            }
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         // Non-fatal: scans simply won't be geotagged until a fix arrives.
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateHeading heading: CLHeading) {
+        if heading.trueHeading >= 0 {
+            lastHeading = heading.trueHeading
+        } else {
+            lastHeading = heading.magneticHeading
+        }
     }
 }
